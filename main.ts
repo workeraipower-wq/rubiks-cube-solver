@@ -57,9 +57,9 @@ const EDGE_FACELET = [
 ];
 const CORNER_COLOR = ['URF', 'UFL', 'ULB', 'UBR', 'DFR', 'DLF', 'DBL', 'DRB'];
 const EDGE_COLOR = ['UR', 'UF', 'UL', 'UB', 'DR', 'DF', 'DL', 'DB', 'FR', 'FL', 'BL', 'BR'];
-function fromFacelets(s) {
+function fromFacelets(s, checkCenters = true) {
   if (typeof s !== 'string' || !/^[URFDLB]{54}$/.test(s)) return null;
-  for (let i = 0; i < 6; i++) if (s[9 * i + 4] !== FACES[i]) return null;
+  if (checkCenters) for (let i = 0; i < 6; i++) if (s[9 * i + 4] !== FACES[i]) return null;
   const c = solved();
   const seenC = new Set();
   for (let i = 0; i < 8; i++) {
@@ -92,6 +92,37 @@ function toFacelets(c) {
   for (let i = 0; i < 12; i++) for (let n = 0; n < 2; n++) out[EDGE_FACELET[i][(n + c.eo[i]) % 2]] = EDGE_COLOR[c.ep[i]][n];
   return out.join('');
 }
+
+// ---- whole-cube rotations (for multi-axis solving) ----
+// A rotation is a permutation of the 54 facelets, derived from 3D geometry
+// (facelet positions verified against CORNER_FACELET above). new[i] = old[perm[i]].
+// rotX rolls the cube forward: U->F, F->D, D->B, B->U (phase-1 axis becomes FB).
+// rotZ rolls it sideways: U->R, R->D, D->L, L->U (phase-1 axis becomes RL).
+// The axis-frame string of a cube is built by conjugation: rotate the facelet
+// positions, then rename colours by the rotation's face map. That restores
+// canonical centres (U,R,F,D,L,B) and yields a reachable cube state, i.e. the
+// same cube described in the frame that rolled with it; a plain position
+// rotation alone leaves the centres permuted and the state unsolvable.
+// A move of face f' solving the axis-frame cube is a move of face
+// INV_FACE[f'] on the original cube, same power (verified by replay).
+const X_PERM = [53, 52, 51, 50, 49, 48, 47, 46, 45, 11, 14, 17, 10, 13, 16, 9, 12, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 21, 22, 23, 24, 25, 26, 42, 39, 36, 43, 40, 37, 44, 41, 38, 35, 34, 33, 32, 31, 30, 29, 28, 27];
+const Z_PERM = [42, 39, 36, 43, 40, 37, 44, 41, 38, 6, 3, 0, 7, 4, 1, 8, 5, 2, 24, 21, 18, 25, 22, 19, 26, 23, 20, 15, 12, 9, 16, 13, 10, 17, 14, 11, 33, 30, 27, 34, 31, 28, 35, 32, 29, 47, 50, 53, 46, 49, 52, 45, 48, 51];
+const X_PERM_INV = [18, 19, 20, 21, 22, 23, 24, 25, 26, 15, 12, 9, 16, 13, 10, 17, 14, 11, 27, 28, 29, 30, 31, 32, 33, 34, 35, 53, 52, 51, 50, 49, 48, 47, 46, 45, 38, 41, 44, 37, 40, 43, 36, 39, 42, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+const Z_PERM_INV = [11, 14, 17, 10, 13, 16, 9, 12, 15, 29, 32, 35, 28, 31, 34, 27, 30, 33, 20, 23, 26, 19, 22, 25, 18, 21, 24, 38, 41, 44, 37, 40, 43, 36, 39, 42, 2, 5, 8, 1, 4, 7, 0, 3, 6, 51, 48, 45, 52, 49, 46, 53, 50, 47];
+// face maps (original -> rotated face), indexed by face (U,R,F,D,L,B order)
+const X_FACE = [2, 1, 3, 5, 4, 0]; // U->F, R->R, F->D, D->B, L->L, B->U
+const Z_FACE = [1, 3, 2, 4, 0, 5]; // U->R, R->D, F->F, D->L, L->U, B->B
+// inverse face maps, indexed by rotated face: rotated f' -> original face
+const X_INV_FACE = [5, 1, 0, 3, 4, 2]; // rotated U<-B, R<-R, F<-U, D<-F, L<-L, B<-D
+const Z_INV_FACE = [4, 0, 2, 1, 3, 5]; // rotated U<-L, R<-U, F<-F, D<-R, L<-D, B<-B
+const rotateFacelets = (s, perm) => { const out = new Array(54); for (let i = 0; i < 54; i++) out[i] = s[perm[i]]; return out.join(''); };
+const axisFacelets = (s, perm, faceMap) => {
+  const r = rotateFacelets(s, perm);
+  const out = new Array(54);
+  for (let i = 0; i < 54; i++) out[i] = FACES[faceMap[FACES.indexOf(r[i])]];
+  return out.join('');
+};
+const mapMovesBack = (moves, invFace) => moves.map((m) => invFace[(m / 3) | 0] * 3 + (m % 3));
 
 // ---- combinatorics ----
 const FACT = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
@@ -332,7 +363,12 @@ function initTables() {
 }
 
 // ---- the search ----
-const NODES_PER_CUBE = 30000000;
+// Per-axis node budgets (deterministic; no wall clock). Measured on the practice
+// set: UD needs 25M to find its 20-move i002 (21 at 22M); RL finds its best
+// (i003 optimal 16, i004 20) within 20M; FB yields its first solution only
+// past 20M nodes (30M for i002=19) and does not fit the 60s server wall, so
+// its budget is 0 (skipped) in this round.
+const AXIS_BUDGETS = [25000000, 0, 20000000];
 let spent = 0, stopFlag = false, nodeCap = 0;
 let best = null, bestLen = 23;
 const path = new Int8Array(64);
@@ -398,6 +434,38 @@ function solveCube(cube, nodes) {
   for (let d1 = 0; d1 < bestLen && !stopFlag; d1++) phase1(0, d1, init0.fl, init0.tw, init0.fr, 6);
   return best;
 }
+// Solve on three phase-1 axes (UD, FB, RL) with `perAxis` nodes each; keep the
+// shortest solution, verified by replay on the original cube. Deterministic:
+// fixed budgets, no wall clock; ties keep the earlier axis (UD first).
+const AXES = [
+  { perm: null, faceMap: null, invFace: null },
+  { perm: X_PERM, faceMap: X_FACE, invFace: X_INV_FACE },
+  { perm: Z_PERM, faceMap: Z_FACE, invFace: Z_INV_FACE },
+];
+function solveCube3Axis(cube, budgets) {
+  let bestMoves = null;
+  let bestLen3 = 99;
+  const facelets = toFacelets(cube);
+  for (let a = 0; a < AXES.length; a++) {
+    const budget = budgets[a];
+    if (!budget) continue;
+    let moves;
+    if (a === 0) {
+      moves = solveCube(cube, budget);
+    } else {
+      const rotated = fromFacelets(axisFacelets(facelets, AXES[a].perm, AXES[a].faceMap));
+      if (rotated === null) continue;
+      moves = solveCube(rotated, budget);
+      if (moves) moves = mapMovesBack(moves, AXES[a].invFace);
+    }
+    if (moves && moves.length < bestLen3) {
+      const check = clone(cube);
+      for (const m of moves) applyMove(check, m);
+      if (isSolved(check)) { bestMoves = moves; bestLen3 = moves.length; }
+    }
+  }
+  return bestMoves;
+}
 
 // ---- entrypoint ----
 function main() {
@@ -407,7 +475,7 @@ function main() {
   for (const id of readdirSync(I).sort()) {
     const cube = fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
     if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
-    const moves = solveCube(cube, NODES_PER_CUBE);
+    const moves = solveCube3Axis(cube, AXIS_BUDGETS);
     let text = '\n';
     if (moves) {
       // safety: replay the solution on the cube; only write it if it solves
@@ -419,6 +487,7 @@ function main() {
     writeFileSync(join(O, id, 'solution.txt'), text);
   }
 }
+export { fromFacelets, toFacelets, solveCube, solveCube3Axis, rotateFacelets, axisFacelets, mapMovesBack, X_PERM, Z_PERM, X_PERM_INV, Z_PERM_INV, X_FACE, Z_FACE, X_INV_FACE, Z_INV_FACE, clone, applyMove, isSolved, moveName };
 if (process.argv[1] && /main\.ts$/.test(process.argv[1])) {
   main();
 }

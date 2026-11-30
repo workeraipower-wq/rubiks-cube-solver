@@ -16,6 +16,13 @@ TypeScript file (`main.ts`, plain JavaScript, no dependencies):
 - The search is **node-budgeted and deterministic** (it counts nodes, never
   the clock), so two executions write the same bytes. It keeps the shortest
   solution found within the budget (up to 22 moves).
+- **Two phase-1 axes** — the same solver runs on the UD axis (25M nodes)
+  and the RL axis (20M nodes) and keeps the shorter solution. The RL-axis
+  cube is built by conjugation (rotate the facelet positions, then rename
+  colours by the rotation's face map), which restores canonical centres and
+  keeps the state reachable; moves are mapped back through the inverse face
+  map and verified by replay. The FB axis was measured too but needs over
+  20M nodes for its first solution, so it does not fit the 60 s server wall.
 
 ## Local grade
 
@@ -23,8 +30,9 @@ TypeScript file (`main.ts`, plain JavaScript, no dependencies):
 node cli/makefun.mjs grade-local --kit <kit> --bot . --driver process
 ```
 
-Practice set score: **662,198** (house baseline two-phase 1.0.0: 564,967).
-All 10 instances answered; i001 solved in 16 moves (optimal).
+Practice set score: **687,893** (house baseline two-phase 1.0.0: 564,967;
+single-axis version: 662,198). All 10 instances answered; i001 and i003
+solved in 16 moves (optimal).
 
 ## License
 
