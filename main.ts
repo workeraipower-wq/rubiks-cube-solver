@@ -113,7 +113,7 @@ const Z_PERM_INV = [11, 14, 17, 10, 13, 16, 9, 12, 15, 29, 32, 35, 28, 31, 34, 2
 const X_FACE = [2, 1, 3, 5, 4, 0]; // U->F, R->R, F->D, D->B, L->L, B->U
 const Z_FACE = [1, 3, 2, 4, 0, 5]; // U->R, R->D, F->F, D->L, L->U, B->B
 // inverse face maps, indexed by rotated face: rotated f' -> original face
-const X_INV_FACE = [5, 1, 0, 3, 4, 2]; // rotated U<-B, R<-R, F<-U, D<-F, L<-L, B<-D
+const X_INV_FACE = [5, 1, 0, 2, 4, 3]; // rotated U<-B, R<-R, F<-U, D<-F, L<-L, B<-D (inverse of X_FACE; D/F entries were swapped before the 2026-12-01 fix, which made every FB-axis solution fail replay)
 const Z_INV_FACE = [4, 0, 2, 1, 3, 5]; // rotated U<-L, R<-U, F<-F, D<-R, L<-D, B<-B
 const rotateFacelets = (s, perm) => { const out = new Array(54); for (let i = 0; i < 54; i++) out[i] = s[perm[i]]; return out.join(''); };
 const axisFacelets = (s, perm, faceMap) => {
@@ -365,10 +365,15 @@ function initTables() {
 // ---- the search ----
 // Per-axis node budgets (deterministic; no wall clock). Measured on the practice
 // set: UD needs 25M to find its 20-move i002 (21 at 22M); RL finds its best
-// (i003 optimal 16, i004 20) within 20M; FB yields its first solution only
-// past 20M nodes (30M for i002=19) and does not fit the 60s server wall, so
-// its budget is 0 (skipped) in this round.
-const AXIS_BUDGETS = [25000000, 0, 20000000];
+// (i003 optimal 16, i004 20) within 10M, so 15M keeps headroom; FB was
+// unusable in round 2 because X_INV_FACE had its D/F entries swapped, so
+// every FB solution failed replay (the old "FB needs 30M" reading was that
+// bug, not a real threshold). With the mapping fixed, FB finds its first
+// solution within 15M nodes (i002 19, i005 17) and nothing shorter at 30M,
+// so FB runs at 15M, only when UD+RL leave a solution of 19 moves or more.
+// Worst case (FB on all 10) is 550M nodes, ~21.5s local, ~54s at the 2.5x
+// server factor, inside the 60s wall.
+const AXIS_BUDGETS = [25000000, 15000000, 15000000];
 let spent = 0, stopFlag = false, nodeCap = 0;
 let best = null, bestLen = 23;
 const path = new Int8Array(64);
@@ -434,9 +439,13 @@ function solveCube(cube, nodes) {
   for (let d1 = 0; d1 < bestLen && !stopFlag; d1++) phase1(0, d1, init0.fl, init0.tw, init0.fr, 6);
   return best;
 }
-// Solve on three phase-1 axes (UD, FB, RL) with `perAxis` nodes each; keep the
+// Solve on three phase-1 axes (UD, FB, RL) with `budgets` nodes each; keep the
 // shortest solution, verified by replay on the original cube. Deterministic:
 // fixed budgets, no wall clock; ties keep the earlier axis (UD first).
+// FB runs last and only when UD+RL leave a solution of 19 moves or more:
+// on the practice set it is the only axis that shortens such cubes
+// (i002 20->19, i005 19->17), and skipping it on already-short cubes
+// keeps the node total inside the server wall.
 const AXES = [
   { perm: null, faceMap: null, invFace: null },
   { perm: X_PERM, faceMap: X_FACE, invFace: X_INV_FACE },
@@ -446,15 +455,15 @@ function solveCube3Axis(cube, budgets) {
   let bestMoves = null;
   let bestLen3 = 99;
   const facelets = toFacelets(cube);
-  for (let a = 0; a < AXES.length; a++) {
+  const runAxis = (a) => {
     const budget = budgets[a];
-    if (!budget) continue;
+    if (!budget) return;
     let moves;
     if (a === 0) {
       moves = solveCube(cube, budget);
     } else {
       const rotated = fromFacelets(axisFacelets(facelets, AXES[a].perm, AXES[a].faceMap));
-      if (rotated === null) continue;
+      if (rotated === null) return;
       moves = solveCube(rotated, budget);
       if (moves) moves = mapMovesBack(moves, AXES[a].invFace);
     }
@@ -463,7 +472,10 @@ function solveCube3Axis(cube, budgets) {
       for (const m of moves) applyMove(check, m);
       if (isSolved(check)) { bestMoves = moves; bestLen3 = moves.length; }
     }
-  }
+  };
+  runAxis(0); // UD
+  runAxis(2); // RL
+  if (bestLen3 >= 19) runAxis(1); // FB, only when UD+RL leave a long solution
   return bestMoves;
 }
 

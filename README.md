@@ -16,13 +16,16 @@ TypeScript file (`main.ts`, plain JavaScript, no dependencies):
 - The search is **node-budgeted and deterministic** (it counts nodes, never
   the clock), so two executions write the same bytes. It keeps the shortest
   solution found within the budget (up to 22 moves).
-- **Two phase-1 axes** — the same solver runs on the UD axis (25M nodes)
-  and the RL axis (20M nodes) and keeps the shorter solution. The RL-axis
-  cube is built by conjugation (rotate the facelet positions, then rename
-  colours by the rotation's face map), which restores canonical centres and
-  keeps the state reachable; moves are mapped back through the inverse face
-  map and verified by replay. The FB axis was measured too but needs over
-  20M nodes for its first solution, so it does not fit the 60 s server wall.
+- **Three phase-1 axes** — the same solver runs on the UD axis (25M nodes)
+  and the RL axis (15M nodes) and keeps the shorter solution, then runs the
+  FB axis (15M nodes) when they leave a solution of 19 moves or more. Each
+  non-UD axis cube is built by conjugation (rotate the facelet positions,
+  then rename colours by the rotation's face map), which restores canonical
+  centres and keeps the state reachable; moves are mapped back through the
+  inverse face map and verified by replay. The FB axis was unusable in
+  round 2 because its inverse face map had its D/F entries swapped, so
+  every FB solution failed replay; with that fixed (2026-12-01), FB finds
+  its first solution within 15M nodes (practice: i002 20→19, i005 19→17).
 
 ## Local grade
 
